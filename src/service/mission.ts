@@ -13,6 +13,7 @@ import { AllHandshake } from "~/mq/type/handshake";
 import { AMR_STATUS, CONNECT_STATUS, MISSION_STATUS, TRANSACTION_INFO } from "~/types/status";
 import CarState from "./carState";
 import { saveMissionState } from "./missionStateStore";
+import { title } from "process";
 
 // how long the AMR must report has_mission=false, after it had taken the goal, before the
 // goal counts as dropped without a result
@@ -116,6 +117,7 @@ export default class Mission {
     ROS.getFeedbackFromMoveAction$.subscribe((Feedback) => {
       const { status, feedback } = Feedback;
       const actionId = status.goal_id.id;
+      infoLogger.info(`receive feedback for goal ${actionId}`, { title: "mission", type: "ros handshake", status: { actionId, feedback } });
 
       if (this.missionStatus.lastSendGoalId !== actionId) {
         if (!this.missionStatus.lastSendGoalId && this.missionStatus.awaitingReconcile) {
