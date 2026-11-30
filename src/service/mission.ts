@@ -22,6 +22,8 @@ const MOVED_RECENTLY_MS = 5000;
 // has_mission=true right after a new goal may still be the previous goal's - only count it
 // as "the AMR took this goal" once it is seen this long after the goal was recorded
 const ACCEPT_GRACE_MS = 2000;
+// 同一個不是目前任務的 goal, 這段時間內的 feedback 只處理一次 (延遲的 feedback 常一次湧進來很多筆)
+const STRAY_FEEDBACK_DEDUPE_MS = 5000;
 
 export default class Mission {
   private output$: Subject<Output>
@@ -36,6 +38,9 @@ export default class Mission {
   // canceled goal after we've already cleared the mission record, so that result must be
   // recognized (by goal id) and dropped instead of being treated as abnormal.
   private canceledGoalIds: Set<string> = new Set();
+
+  // 不是目前任務的 feedback: 每個 goal 最近一次處理的時間 (一次湧進來很多筆時只處理一次)
+  private strayFeedbackAt: Map<string, number> = new Map();
 
   // watch for a goal the AMR took and then dropped without publishing a result (its mission
   // node restarted, someone cleared it on the AMR) - QAMS would otherwise wait forever
@@ -124,6 +129,14 @@ export default class Mission {
           );
           return;
         }
+        // 同一個 goal 的 feedback 一次湧進來很多筆時, 只取消 / 記錄一次
+        const now = Date.now();
+        const lastAt = this.strayFeedbackAt.get(actionId);
+        if (lastAt !== undefined && now - lastAt < STRAY_FEEDBACK_DEDUPE_MS) return;
+        this.strayFeedbackAt.forEach((at, id) => {
+          if (now - at >= STRAY_FEEDBACK_DEDUPE_MS) this.strayFeedbackAt.delete(id);
+        });
+        this.strayFeedbackAt.set(actionId, now);
         errorLogger.error(
           `execute action ID: ${this.missionStatus.lastSendGoalId ? this.missionStatus.lastSendGoalId : "None"} not equal to feedback action ID: ${actionId}`,
           {
@@ -131,7 +144,9 @@ export default class Mission {
             type: "ros handshake",
           }
         );
-        ROS.cancelCarStatusAnyway(actionId)
+        // 只取消 feedback 的那個 goal: 已經結束的舊 goal (延遲送到的 feedback) 取消了也沒影響,
+        // 車上真的還在跑的不明 goal 會被停掉; 不能取消全部, 不然會把目前正在跑的任務也停掉
+        ROS.cancelCarGoal(actionId)
         return;
       };
 

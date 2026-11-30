@@ -596,14 +596,37 @@ export const updatePosition = (() => {
   };
 })();
 
-// 任何情況都可以使小車取消任務
+const missionCancelTopic = new ROSLIB.Topic({
+  ros,
+  name: `/kenmec_${AMR}/fleet_manager/mission/cancel`,
+  messageType: "actionlib_msgs/GoalID",
+});
+
+/**
+ * 只取消指定的那一個 goal。actionlib 的 GoalID: 帶 id 只取消那一個;
+ * id 空白 + stamp 0 是「取消全部」(見 cancelCarStatusAnyway)。
+ * 收到不是目前任務的 feedback 時用這個: 那多半是延遲送到的舊 feedback, 取消全部會把正在跑的任務也停掉
+ * (2026-11-30 16:56:58: feedback 卡了 15 分鐘後一次湧進來, 把當下的移動任務取消了)
+ */
+export const cancelCarGoal = (goalId: string) => {
+  infoLogger.info("cancel goal", {
+    title: "mission",
+    type: "cancel mission",
+    status: { mid: goalId, only: true },
+  });
+  missionCancelTopic.publish({
+    stamp: {
+      secs: 0,
+      nsecs: 0,
+    },
+    id: goalId,
+  });
+};
+
+// 任何情況都可以使小車取消任務 (取消車上全部的 goal; 參數只用來寫 log)
 // 消小車在充電的時候沒衝到電不會賦歸
 export const cancelCarStatusAnyway = (() => {
-  const topic = new ROSLIB.Topic({
-    ros,
-    name: `/kenmec_${AMR}/fleet_manager/mission/cancel`,
-    messageType: "actionlib_msgs/GoalID",
-  });
+  const topic = missionCancelTopic;
 
   return (lastSendGoalId: string) => {
     infoLogger.info("cancel mission", {
