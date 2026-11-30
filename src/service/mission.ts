@@ -150,7 +150,13 @@ export default class Mission {
         return;
       };
 
-      this.rb.reqPublish(IO_EX, `amr.io.${MAC}.feedback`, sendFeedBack(feedback.feedback_json), { expiration: "3000" })
+      // 跟車端協定: feedback 是一次性的 (一個 goal 只送一次), 掉了交管就會一直等 → 改走 handshake,
+      // QAMS 收到會回 amr.${MAC}.feedback.res, 沒回就重送 (同一個 id)
+      this.rb.reqPublishWithAck(
+        HANDSHAKE_EX,
+        `qams.${MAC}.handshake.feedback`,
+        sendFeedBack(feedback.feedback_json)
+      )
     });
 
     ROS.getReadStatus$.subscribe((readStatus) => {

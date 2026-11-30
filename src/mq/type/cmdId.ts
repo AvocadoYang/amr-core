@@ -40,7 +40,6 @@ export enum CMD_ID {
 export const blackList = [
   CMD_ID.HEARTBEAT,
   CMD_ID.POSE,
-  CMD_ID.FEEDBACK,
   CMD_ID.IO_INFO,
   CMD_ID.CURRENT_ID,
   CMD_ID.ERROR_INFO,

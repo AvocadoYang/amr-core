@@ -65,5 +65,13 @@ export type MissionLostRes = {
 }
 export type MISSION_LOST_RES = Base<MissionLostRes>;
 
+/** QAMS 收到 handshake 送的 feedback (一次性訊息) 後的回覆 */
+export type FeedbackRes = {
+    return_code: ReturnCode;
+    id: string;
+    cmd_id: CMD_ID.FEEDBACK
+}
+export type FEEDBACK_RES = Base<FeedbackRes>;
 
-export type AllRes = READ_STATUS | CARGO_VERITY | CONNECTION_HEATH_RES | MISSION_LOST_RES;
+
+export type AllRes = READ_STATUS | CARGO_VERITY | CONNECTION_HEATH_RES | MISSION_LOST_RES | FEEDBACK_RES;
