@@ -1,7 +1,7 @@
 import * as http from "http";
 import * as net from "net";
 import * as os from "os";
-import { execFile, execFileSync } from "child_process";
+import { execFile } from "child_process";
 import { URL } from "url";
 import * as ROS from "../ros";
 import { IFACE_NAME, MAC, DIAG_PORT, RABBIT_MQ_HOST, RABBIT_MQ_PORT, ROS_BRIDGE_URL } from "../configs";
@@ -9,6 +9,7 @@ import { errorLogger, infoLogger } from "~/logger/logger";
 import { AMR_STATUS, MISSION_STATUS, TRANSACTION_INFO } from "~/types/status";
 import CarState from "./carState";
 import { DIAG_PAGE } from "./diagnosticsPage";
+import { readVersion, readVersionTime } from "./version";
 import { WifiProbe } from "./wifi";
 
 /**
@@ -71,16 +72,6 @@ const rosEndpoint = () => {
   }
 };
 
-const readVersion = () => {
-  try {
-    return execFileSync("git", ["describe", "--always", "--dirty"], { cwd: process.cwd(), timeout: 2000 })
-      .toString()
-      .trim();
-  } catch {
-    return "unknown";
-  }
-};
-
 const localIps = () => {
   const all = os.networkInterfaces();
   const pick = (names: string[]) =>
@@ -94,6 +85,7 @@ const localIps = () => {
 export default class Diagnostics {
   private startedAt = Date.now();
   private version = readVersion();
+  private versionTime = readVersionTime();
   private links: Record<LinkName, Link> = {
     ros: { connected: false, since: Date.now(), lastError: "", lastErrorAt: 0 },
     amrService: { connected: false, since: Date.now(), lastError: "", lastErrorAt: 0 },
@@ -183,6 +175,8 @@ export default class Diagnostics {
     const l = this.links;
     return {
       v: this.version,
+      // commit 時間 (unix 秒), 交管比版本新舊用; 2026-11-25 之前的 amr-core 沒有這個欄位
+      vt: this.versionTime,
       up: sec(this.startedAt),
       ip: localIps()[0] || "",
       port: DIAG_PORT,
