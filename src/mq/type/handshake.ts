@@ -66,7 +66,10 @@ export type WRITE_STATUS = Base<WriteStatus>;
 export type WriteCancel = {
     cmd_id: CMD_ID.WRITE_CANCEL,
     id: string,
+    // the goal to cancel; empty = whatever the AMR is doing (older QAMS always sends it empty)
     feedback_id: string,
+    // QAMS's number for this cancel, sent back in GOAL_RELEASED (older QAMS does not send it)
+    cancelSeq?: number,
     amrId: string
 }
 export type WRITE_CANCEL = Base<WriteCancel>;

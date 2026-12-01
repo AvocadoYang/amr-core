@@ -126,7 +126,7 @@ class AmrCore {
     });
     this.ms = new MissionManager(this.rb, this.missionStatus, this.amrStatus, this.carState);
     this.st = new Status(this.rb, this.info, this.connectStatus, this.amrStatus, this.chargeLock);
-    this.mc = new MoveControl(this.rb, this.info);
+    this.mc = new MoveControl(this.rb, this.info, () => this.ms.release.isIdleAfterCancel());
     this.startLogForwarding();
 
     // log + mirror the connections into connectStatus, and (re)register with QAMS whenever

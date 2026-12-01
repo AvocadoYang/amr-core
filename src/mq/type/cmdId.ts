@@ -31,6 +31,8 @@ export enum CMD_ID {
   CONNECTION_HEALTH = "CH",
   RESEND_MISSION_REQUEST = "RM",
   MISSION_LOST = "ML",
+  // 車放掉被取消的 goal 了 (WC 的回覆只代表收到)
+  GOAL_RELEASED = "GR",
   // this amr-core's own info / warn / error logs, written to the car's log on the QAMS machine
   CAR_LOG = "LG",
   // 充電鎖: QAMS 叫 amr-core 上 / 解鎖 (q2a.io), amr-core 用同一個 cmd_id 回覆 (amr.io)

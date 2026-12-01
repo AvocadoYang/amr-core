@@ -163,6 +163,14 @@ export const sendResendMissionRequest = () => {
     }
 }
 
+// the AMR let go of what a WRITE_CANCEL canceled - only now may QAMS send the next step
+export const sendGoalReleased = (data: { cancelSeq: number }) => {
+    return {
+        cmd_id: CMD_ID.GOAL_RELEASED,
+        ...data
+    }
+}
+
 // the AMR dropped this goal without a result - QAMS asks a person to check
 export const sendMissionLost = (data: { goalId: string, missionType: string }) => {
     return {
@@ -203,6 +211,7 @@ type AllReqType =
     typeof sendConnectionHealth |
     typeof sendResendMissionRequest |
     typeof sendMissionLost |
+    typeof sendGoalReleased |
     typeof sendChargeLockAck
 
 export type RequestMsgType = ReturnType<AllReqType>
@@ -210,7 +219,7 @@ export type RequestMsgType = ReturnType<AllReqType>
 
 /** ============================= response below =============================================== */
 
-export const sendBaseResponse = (data: { cmd_id: CMD_ID, return_code: ReturnCode, id: string, amrId: string }) => {
+export const sendBaseResponse = (data: { cmd_id: CMD_ID, return_code: ReturnCode, id: string, amrId: string, reportsRelease?: boolean }) => {
     return data;
 }
 

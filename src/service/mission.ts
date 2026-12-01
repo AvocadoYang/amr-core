@@ -6,14 +6,14 @@ import { Output, sendAmrHasMission, sendCancelMission, sendStartMission, sendTar
 import { infoLogger, warnLogger, errorLogger } from "~/logger/logger";
 import { RBClient } from "~/mq";
 import { CMD_ID } from "~/mq/type/cmdId";
-import { sendBaseResponse, sendFeedBack, sendMissionLost, sendReadStatus, sendWriteStatusResponse } from "~/mq/transactionsWrapper";
+import { sendBaseResponse, sendFeedBack, sendGoalReleased, sendMissionLost, sendReadStatus, sendWriteStatusResponse } from "~/mq/transactionsWrapper";
 import { ReturnCode } from "~/mq/type/returnCode";
 import { HANDSHAKE_EX, IO_EX, RES_EX } from "~/mq/type/type";
 import { AllHandshake } from "~/mq/type/handshake";
 import { AMR_STATUS, CONNECT_STATUS, MISSION_STATUS, TRANSACTION_INFO } from "~/types/status";
 import CarState from "./carState";
 import { saveMissionState } from "./missionStateStore";
-import { title } from "process";
+import { GoalRelease } from "./goalRelease";
 
 // how long the AMR must report has_mission=false, after it had taken the goal, before the
 // goal counts as dropped without a result
@@ -40,6 +40,22 @@ export default class Mission {
   // recognized (by goal id) and dropped instead of being treated as abnormal.
   private canceledGoalIds: Set<string> = new Set();
 
+  // whether the AMR has let go of what we canceled, see goalRelease.ts
+  public readonly release = new GoalRelease({
+    now: () => Date.now(),
+    heldGoalIds: () => this.carState.getHeldGoalIds(),
+    hasMission: () => this.carState.getHasMission(),
+    onReleased: (seq) => {
+      if (seq === undefined) return;
+      this.rb.reqPublishWithAck(
+        HANDSHAKE_EX,
+        `qams.${MAC}.handshake.goalReleased`,
+        sendGoalReleased({ cancelSeq: seq })
+      );
+    },
+    log: (message, status) => infoLogger.info(message, { title: "mission", type: "goal release", status }),
+  });
+
   // 不是目前任務的 feedback: 每個 goal 最近一次處理的時間 (一次湧進來很多筆時只處理一次)
   private strayFeedbackAt: Map<string, number> = new Map();
 
@@ -60,6 +76,8 @@ export default class Mission {
     this.pendingReadStatusId = this.missionStatus.pendingReadStatus?.id ?? "";
 
     interval(1000).subscribe(() => this.checkLostGoal());
+    interval(100).subscribe(() => this.release.tick());
+    this.carState.goalEnded$.subscribe(({ goalId }) => this.release.goalEnded(goalId));
 
     this.rb.onControlTransaction((action) => {
       this.reqProcess(action);
@@ -131,6 +149,9 @@ export default class Mission {
           );
           return;
         }
+        // 剛被我們取消的 goal 還有 feedback 是正常的 (車在收尾)。這時候再送取消, 可能把已經接著送的
+        // 下一個 goal 一起收掉 (2026-12-01 07:33:33: 新枒杈 23f92306 被收掉, status 8)
+        if (this.release.isRecentlyCanceled(actionId)) return;
         // 同一個 goal 的 feedback 一次湧進來很多筆時, 只取消 / 記錄一次
         const now = Date.now();
         const lastAt = this.strayFeedbackAt.get(actionId);
@@ -204,7 +225,9 @@ export default class Mission {
         result_message: JSON.parse(newState.read.result_message),
       };
 
-      infoLogger.info(`mission [${this.missionStatus.missionType}] complete`, {
+      // 3 = SUCCEEDED; 其他 (2 被取消, 5 拒收, 8 還沒開始就被收掉...) 不是做完
+      const outcome = readStatus.status.status === 3 ? "complete" : `ended without success (status ${readStatus.status.status})`;
+      infoLogger.info(`mission [${this.missionStatus.missionType}] ${outcome}`, {
         title: "mission",
         type: "mission complete",
         status:
@@ -293,7 +316,7 @@ export default class Mission {
           })
         );
 
-        ROS.writeStatus(status);
+        this.release.write(status.Id, () => ROS.writeStatus(status));
         break;
       case CMD_ID.WRITE_CANCEL:
         this.rb.resPublish(
@@ -303,18 +326,51 @@ export default class Mission {
             cmd_id,
             return_code: ReturnCode.SUCCESS,
             amrId,
-            id
+            id,
+            reportsRelease: true
           })
         );
         // retried duplicate cancel - already ack'd above, skip re-issuing the ROS cancel
         if (id && this.lastCanceledId === id) break;
         this.lastCanceledId = id;
+        // a cancel for a goal that is not the current one (it arrived late, QAMS has already sent the
+        // next step): the current goal stays. The named goal is canceled only if the AMR still holds it
+        if (
+          payload.feedback_id &&
+          this.missionStatus.lastSendGoalId &&
+          payload.feedback_id !== this.missionStatus.lastSendGoalId
+        ) {
+          infoLogger.info(`cancel is for goal ${payload.feedback_id}, not the current one - keep the current goal`, {
+            title: "mission",
+            type: "cancel mission",
+            status: { current: this.missionStatus.lastSendGoalId },
+          });
+          if (this.carState.getHeldGoalIds()?.includes(payload.feedback_id)) {
+            this.canceledGoalIds.add(payload.feedback_id);
+            this.release.cancel([payload.feedback_id], payload.cancelSeq);
+            ROS.cancelCarGoal(payload.feedback_id);
+          } else {
+            this.release.cancel([], payload.cancelSeq);
+          }
+          break;
+        }
+        // a goal that was held back never reached the AMR: there is no result of it to wait for
+        const neverSent = this.release.isHeldBack(this.missionStatus.lastSendGoalId);
+        this.release.cancel(
+          [
+            neverSent ? "" : this.missionStatus.lastSendGoalId,
+            neverSent && payload.feedback_id === this.missionStatus.lastSendGoalId ? "" : payload.feedback_id,
+            ...(this.carState.getHeldGoalIds() ?? []),
+          ],
+          payload.cancelSeq
+        );
         // remember which goal(s) we're canceling before the record is wiped, so the
         // result ROS sends back for it can be told apart from a genuinely stray one
         [this.missionStatus.lastSendGoalId, payload.feedback_id]
           .filter(Boolean)
           .forEach((goalId) => this.canceledGoalIds.add(goalId));
         this.resetMissionStatus("WRITE_CANCEL");
+        this.release.markIdleAfterCancel();
         ROS.cancelCarStatusAnyway(payload.feedback_id);
         break;
       default:
@@ -329,6 +385,7 @@ export default class Mission {
     this.missionStatus.lastTransactionId = data.lastTransactionId ?? this.missionStatus.lastTransactionId;
     saveMissionState(this.missionStatus);
     if (data.lastSendGoalId) {
+      this.release.hasGoalAgain();
       // a goal (re)sent to the AMR starts a fresh watch, even when it reuses the same id
       this.lostWatch = { goalId: data.lastSendGoalId, recordedAt: Date.now(), accepted: false, idleSince: 0 };
       this.lostReportedGoalId = "";
@@ -342,6 +399,7 @@ export default class Mission {
   };
 
   public resetMissionStatus(from: string) {
+    this.release.dropHeldBack(from);
     this.missionStatus.missionType = "";
     this.missionStatus.lastSendGoalId = "";
     this.missionStatus.targetLoc = "";

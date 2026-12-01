@@ -19,6 +19,8 @@ class MoveControl {
   constructor(
     private rb: RBClient,
     private info: TRANSACTION_INFO,
+    /** the mission was canceled and QAMS sent no new goal since: there is nothing to navigate for */
+    private nothingToNavigate: () => boolean = () => false,
   ) {
     this.rb.onControlTransaction((action) => {
       this.controlProcess(action);
@@ -38,6 +40,18 @@ class MoveControl {
     try {
       const { payload } = action;
       const { id, cmd_id, amrId } = payload;
+      // a path / permission that was on its way while the mission was canceled: the AMR must not get it
+      if (
+        (cmd_id === CMD_ID.SHORTEST_PATH || cmd_id === CMD_ID.ALLOW_PATH || cmd_id === CMD_ID.REROUTE_PATH) &&
+        this.nothingToNavigate()
+      ) {
+        infoLogger.info(`drop ${cmd_id}: the mission was canceled`, {
+          title: "traffic",
+          type: "canceled",
+          status: { id },
+        });
+        return;
+      }
       switch (cmd_id) {
         case CMD_ID.SHORTEST_PATH:
           const { shortestPath, rotateFlag } = payload;

@@ -229,6 +229,11 @@ export default class CarState {
     return this.statusAt > 0 && Date.now() - this.statusAt <= STATUS_FRESH_MS;
   }
 
+  /** goals the action server holds; null without a fresh action status */
+  public getHeldGoalIds(): string[] | null {
+    return this.usesActionStatus() ? [...this.heldGoalIds] : null;
+  }
+
   /** the AMR's pose changed within the last `ms` */
   public movedWithin(ms: number) {
     return this.lastMovedAt > 0 && Date.now() - this.lastMovedAt <= ms;
