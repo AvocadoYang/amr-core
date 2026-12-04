@@ -34,6 +34,14 @@ import { group } from "console";
 
 const ros = new ROSLIB.Ros({ encoding: "utf8" } as any); // cast for removing warning
 
+/**
+ * rosbridge 端節流, 給「最新值就夠」的高頻狀態 topic 用 (車端發送頻率改不了, 從訂閱端降):
+ * queue_length 1 = rosbridge 只留最新一筆, 每 ms 毫秒送一次, 拿到的永遠是最新值。
+ * 只設 throttle_rate 不設 queue_length 的話, 間隔內的訊息會直接丟, 送出來的不一定是最新的。
+ * 不能用在一次性的訊息 (feedback / result / handshake): 落在間隔內的那一筆會被吃掉。
+ */
+const latestEvery = (ms: number) => ({ throttle_rate: ms, queue_length: 1 });
+
 enum GoalStatus {
   PENDING = 0, // The goal has yet to be processed by the action server
   ACTIVE = 1, // The goal is currently being processed by the action server
@@ -156,6 +164,7 @@ export const getIOInfo$ = (() => {
     ros,
     name: `/kenmec_${AMR}/io_info`,
     messageType: "std_msgs/String",
+    ...latestEvery(500),
   });
 
   return fromEventPattern<string>((next) =>
@@ -560,6 +569,7 @@ export const getAmrError$ = (() => {
     ros,
     name: `/kenmec_${AMR}/error_info`,
     messageType: "std_msgs/String",
+    ...latestEvery(500),
   });
   return fromEventPattern((next) => {
     topic.subscribe((msg: { warning_msg: string[]; warning_id: string[] }) => {
@@ -573,6 +583,7 @@ export const getAmrErrorCrd$ = (() => {
     ros,
     name: `/kenmec_${AMR}/error_reason`,
     messageType: "std_msgs/String",
+    ...latestEvery(500),
   });
   return fromEventPattern((next) => {
     topic.subscribe((msg: string) => {
@@ -717,6 +728,7 @@ export const currentPoseAccurate$ = (() => {
     ros,
     name: `/kenmec_${AMR}/localization_check`,
     messageType: "std_msgs/Bool",
+    ...latestEvery(500),
   });
 
   return fromEventPattern<boolean>((next) =>
@@ -753,6 +765,8 @@ export const has_mission = (() => {
     ros,
     name: `/kenmec_${AMR}/has_mission`,
     messageType: "std_msgs/Bool",
+    // 任務判斷的時間窗最短是 goalRelease 的 500 ms, 這裡要比它短
+    ...latestEvery(200),
   });
 
   return fromEventPattern<boolean>((next) =>
